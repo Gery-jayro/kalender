@@ -32,15 +32,48 @@ jobs:
       - name: Buat proyek Android
         run: npx cap add android
 
-      - name: Atur izin (tanpa internet, dengan notifikasi)
+      - name: Ikon dan layar awal
+        run: |
+          pip install pillow
+          python3 - <<'PY'
+          from PIL import Image
+          import os, shutil
+          im = Image.open('icon.png').convert('RGBA')
+          res = 'android/app/src/main/res'
+          sizes = {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}
+          for d, px in sizes.items():
+              folder = res + '/mipmap-' + d
+              os.makedirs(folder, exist_ok=True)
+              icon = im.resize((px, px), Image.LANCZOS)
+              icon.save(folder + '/ic_launcher.png')
+              icon.save(folder + '/ic_launcher_round.png')
+          shutil.rmtree(res + '/mipmap-anydpi-v26', ignore_errors=True)
+          p = res + '/values/styles.xml'
+          s = open(p, encoding='utf-8').read()
+          s = s.replace('@drawable/splash', '#0F0B1A')
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+
+      - name: Izin dan nama aplikasi
         run: |
           python3 - <<'PY'
+          import re
           p = 'android/app/src/main/AndroidManifest.xml'
           s = open(p, encoding='utf-8').read()
           s = s.replace('<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
                         '<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">')
           s = s.replace('<uses-permission android:name="android.permission.INTERNET" />',
                         '<uses-permission android:name="android.permission.INTERNET" tools:node="remove" />')
+          s = re.sub(r'<intent-filter>\s*<action android:name="android.intent.action.MAIN" />\s*<category android:name="android.intent.category.LAUNCHER" />\s*</intent-filter>', '', s, count=1)
+          assert 'LAUNCHER' not in s
+          def alias(name, label, enabled):
+              return ('    <activity-alias android:name=".' + name + '" android:targetActivity=".MainActivity" android:enabled="' + enabled + '" android:exported="true" android:label="' + label + '" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round">\n'
+                      '        <intent-filter>\n'
+                      '            <action android:name="android.intent.action.MAIN" />\n'
+                      '            <category android:name="android.intent.category.LAUNCHER" />\n'
+                      '        </intent-filter>\n'
+                      '    </activity-alias>\n')
+          s = s.replace('</application>', alias('AliasHariKu', 'HariKu', 'true') + alias('AliasCalendar', 'Calendar', 'false') + '</application>')
           add = ('    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n'
                  '    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />\n'
                  '    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />\n'
@@ -49,6 +82,52 @@ jobs:
           open(p, 'w', encoding='utf-8').write(s)
           print(s)
           PY
+          D=android/app/src/main/java/app/kalender/pribadi
+          cat > $D/MainActivity.java <<'JAVA'
+          package app.kalender.pribadi;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(AppNamePlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          JAVA
+          cat > $D/AppNamePlugin.java <<'JAVA'
+          package app.kalender.pribadi;
+
+          import android.content.ComponentName;
+          import android.content.pm.PackageManager;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+
+          @CapacitorPlugin(name = "AppName")
+          public class AppNamePlugin extends Plugin {
+              @PluginMethod
+              public void set(PluginCall call) {
+                  String name = call.getString("name", "hariku");
+                  boolean calendar = "calendar".equals(name);
+                  PackageManager pm = getContext().getPackageManager();
+                  String pkg = getContext().getPackageName();
+                  ComponentName hariku = new ComponentName(pkg, "app.kalender.pribadi.AliasHariKu");
+                  ComponentName cal = new ComponentName(pkg, "app.kalender.pribadi.AliasCalendar");
+                  pm.setComponentEnabledSetting(calendar ? cal : hariku, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+                  pm.setComponentEnabledSetting(calendar ? hariku : cal, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+                  call.resolve();
+              }
+          }
+          JAVA
+
+      - name: Kunci penanda tangan tetap
+        run: |
+          mkdir -p ~/.android
+          cp debug.keystore ~/.android/debug.keystore
 
       - name: Sinkron web ke Android
         run: npx cap sync android
@@ -63,5 +142,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk kalender.apk
-          gh release create "v${{ github.run_number }}" kalender.apk --title "Kalender v${{ github.run_number }}" --notes "Unduh kalender.apk lalu pasang."
+          cp android/app/build/outputs/apk/debug/app-debug.apk HariKu.apk
+          gh release create "v${{ github.run_number }}" HariKu.apk --title "HariKu v${{ github.run_number }}" --notes "Unduh HariKu.apk lalu pasang."
